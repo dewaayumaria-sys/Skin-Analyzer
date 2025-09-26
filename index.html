@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analisis Kulit Sederhana</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            color: #1f2937;
+        }
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+        #video-container {
+            position: relative;
+            width: 100%;
+            height: 500px;
+            background-color: #000;
+            border-radius: 1rem;
+            overflow: hidden;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+        }
+        #webcam-video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        #result-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        .result-box {
+            position: absolute;
+            border: 2px solid;
+            box-sizing: border-box;
+            border-radius: 4px;
+        }
+        #loading-indicator {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: none;
+            color: white;
+            font-size: 1.25rem;
+        }
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 2s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center">
+
+<div class="container bg-white rounded-xl shadow-lg p-8">
+    <h1 class="text-3xl font-bold text-center text-gray-800 mb-6">Skin Analyzer Sederhana</h1>
+    <p class="text-center text-gray-600 mb-8">Arahkan wajah Anda ke kamera untuk memulai analisis.</p>
+
+    <div id="video-container" class="mb-6 relative">
+        <video id="webcam-video" autoplay playsinline class="rounded-lg"></video>
+        <canvas id="result-overlay" class="rounded-lg"></canvas>
+        <div id="loading-indicator">Memulai kamera...</div>
+    </div>
+
+    <div id="controls" class="flex flex-col items-center space-y-4">
+        <button id="start-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded-full shadow-md transition-colors duration-300 w-full md:w-auto">
+            Mulai Analisis
+        </button>
+
+        <div id="results" class="hidden text-center mt-6 p-4 bg-gray-50 rounded-lg shadow-inner w-full">
+            <h2 class="text-xl font-bold mb-2">Hasil Analisis</h2>
+            <p id="acne-count" class="text-lg">Jerawat/Noda Terdeteksi: <span id="count-value" class="font-bold text-red-500">0</span></p>
+            <p id="acne-level" class="text-lg mt-2">Tingkat Kondisi: <span id="level-value" class="font-bold">Normal</span></p>
+        </div>
+        
+        <div id="recommendation" class="hidden text-center mt-4 p-4 bg-yellow-50 rounded-lg shadow-inner border border-yellow-200 w-full">
+            <h3 class="text-lg font-bold text-yellow-800 mb-2">Rekomendasi Produk ✨</h3>
+            <p id="recommendation-text" class="text-yellow-700">Memuat rekomendasi...</p>
+            <div id="recommendation-loader" class="mt-4 flex justify-center hidden">
+                <div class="loader"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const video = document.getElementById('webcam-video');
+    const startBtn = document.getElementById('start-btn');
+    const resultsDiv = document.getElementById('results');
+    const countValue = document.getElementById('count-value');
+    const levelValue = document.getElementById('level-value');
+    const recommendationDiv = document.getElementById('recommendation');
+    const recommendationText = document.getElementById('recommendation-text');
+    const loadingIndicator = document.getElementById('loading-indicator');
+    const overlayCanvas = document.getElementById('result-overlay');
+    const ctx = overlayCanvas.getContext('2d');
+    const recommendationLoader = document.getElementById('recommendation-loader');
+
+    let isAnalyzing = false;
+    let stream = null;
+    let lastLevel = '';
+
+    // Function to call Gemini API for dynamic recommendations
+    async function getGeminiRecommendation(acneLevel) {
+        recommendationLoader.classList.remove('hidden');
+        recommendationText.textContent = '';
+        const prompt = `Berikan rekomendasi skincare untuk kulit dengan kondisi: ${acneLevel}. Jelaskan secara singkat apa itu kondisi kulit tersebut, dan berikan 3-5 tips praktis, termasuk bahan aktif yang direkomendasikan dan mengapa bahan itu penting. Akhiri dengan pesan yang memotivasi. Tulis dalam bahasa Indonesia yang ramah dan mudah dipahami.`;
+        const apiKey = "";
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+        const payload = {
+            contents: [{ parts: [{ text: prompt }] }],
+            systemInstruction: {
+                parts: [{ text: "Anda adalah pakar perawatan kulit yang ramah dan ahli." }]
+            }
+        };
+
+        try {
+            const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            const text = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (text) {
+                recommendationText.textContent = text;
+            } else {
+                recommendationText.textContent = "Maaf, rekomendasi tidak dapat dimuat saat ini. Silakan coba lagi.";
+            }
+        } catch (error) {
+            console.error('Error calling Gemini API:', error);
+            recommendationText.textContent = "Maaf, terjadi kesalahan. Silakan coba lagi.";
+        } finally {
+            recommendationLoader.classList.add('hidden');
+        }
+    }
+
+    // Fungsi untuk memulai kamera
+    async function startCamera() {
+        loadingIndicator.style.display = 'block';
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            video.srcObject = stream;
+            video.onloadedmetadata = () => {
+                video.play();
+                loadingIndicator.style.display = 'none';
+                startBtn.textContent = 'Berhenti Analisis';
+                isAnalyzing = true;
+                analyzeFrame();
+            };
+        } catch (err) {
+            console.error("Kesalahan saat mengakses kamera: ", err);
+            loadingIndicator.textContent = "Gagal mengakses kamera. Mohon berikan izin.";
+        }
+    }
+
+    // Fungsi untuk menghentikan kamera
+    function stopCamera() {
+        if (stream) {
+            stream.getTracks().forEach(track => track.stop());
+            video.srcObject = null;
+            isAnalyzing = false;
+            startBtn.textContent = 'Mulai Analisis';
+        }
+    }
+
+    // Fungsi untuk menganalisis setiap frame video
+    async function analyzeFrame() {
+        if (!isAnalyzing) return;
+
+        ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+        
+        // Dapatkan gambar dari video
+        const tempCanvas = document.createElement('canvas');
+        tempCanvas.width = video.videoWidth;
+        tempCanvas.height = video.videoHeight;
+        const tempCtx = tempCanvas.getContext('2d');
+        tempCtx.drawImage(video, 0, 0, tempCanvas.width, tempCanvas.height);
+        const imageData = tempCtx.getImageData(0, 0, tempCanvas.width, tempCanvas.height);
+
+        // Analisis sederhana untuk mendeteksi bintik gelap (simulasi noda/jerawat)
+        let darkSpotsCount = 0;
+        const boxes = [];
+        const threshold = 50; 
+
+        // Memindai setiap piksel
+        for (let i = 0; i < imageData.data.length; i += 4) {
+            const r = imageData.data[i];
+            const g = imageData.data[i + 1];
+            const b = imageData.data[i + 2];
+            
+            if ((r + g + b) / 3 < threshold) {
+                darkSpotsCount++;
+                if (darkSpotsCount % 1000 === 0) { 
+                    const x = (i / 4) % tempCanvas.width;
+                    const y = Math.floor((i / 4) / tempCanvas.width);
+                    boxes.push({ x, y, width: 15, height: 15 });
+                }
+            }
+        }
+
+        let score = 0;
+        let level = "Normal";
+
+        if (darkSpotsCount > 5000) {
+            score = Math.floor(darkSpotsCount / 5000);
+            if (score >= 10) {
+                level = "Parah";
+                ctx.strokeStyle = '#ef4444'; // Merah
+            } else if (score >= 5) {
+                level = "Sedang";
+                ctx.strokeStyle = '#f97316'; // Oranye
+            } else if (score >= 1) {
+                level = "Ringan";
+                ctx.strokeStyle = '#facc15'; // Kuning
+            } else {
+                level = "Normal";
+                ctx.strokeStyle = '#22c55e'; // Hijau
+            }
+        } else {
+            level = "Normal";
+            ctx.strokeStyle = '#22c55e'; // Hijau
+        }
+        
+        // Cek jika tingkat kondisi berubah, panggil Gemini API
+        if (level !== lastLevel) {
+            getGeminiRecommendation(level);
+            lastLevel = level;
+        }
+
+        overlayCanvas.width = video.videoWidth;
+        overlayCanvas.height = video.videoHeight;
+        
+        ctx.lineWidth = 2;
+        boxes.forEach(box => {
+            ctx.strokeRect(box.x, box.y, box.width, box.height);
+        });
+
+        countValue.textContent = score;
+        levelValue.textContent = level;
+        levelValue.style.color = ctx.strokeStyle;
+        
+        resultsDiv.style.display = 'block';
+        recommendationDiv.style.display = 'block';
+
+        requestAnimationFrame(analyzeFrame);
+    }
+
+    startBtn.addEventListener('click', () => {
+        if (isAnalyzing) {
+            stopCamera();
+        } else {
+            startCamera();
+        }
+    });
+
+</script>
+</body>
+</html>
